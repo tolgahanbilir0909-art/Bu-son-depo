@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101827">
+  <title>KG Evet / Evet Analiz</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><div class="brand">⚽ KG Evet / Evet Analiz</div><span id="status" class="pill">Bağlantı kontrol ediliyor</span></header>
+<main>
+  <section class="intro">
+    <h1>İki devrede karşılıklı gol analizi</h1>
+    <p>Dünya genelindeki maçları getir, maçları elle ekle ve analiz puanlarını takip et.</p>
+  </section>
+  <section class="panel">
+    <div class="row between"><h2>Günün maçları</h2><input id="date" type="date"></div>
+    <button id="load">Maçları API'den getir</button>
+    <p id="message" class="muted">API anahtarı sunucuya güvenli şekilde eklenince maçlar listelenir.</p>
+    <div id="fixtures" class="fixtures"></div>
+  </section>
+  <section class="panel">
+    <h2>Manuel maç analizi</h2>
+    <form id="manual">
+      <div class="two"><label>Ev sahibi<input id="home" required placeholder="Takım adı"></label><label>Deplasman<input id="away" required placeholder="Takım adı"></label></div>
+      <div class="two"><label>1. yarı KG oranı<input id="odds1" type="number" step="0.01" min="1.01" placeholder="Örn. 3.10"></label><label>2. yarı KG oranı<input id="odds2" type="number" step="0.01" min="1.01" placeholder="Örn. 2.40"></label></div>
+      <div class="two"><label>Model puanı (0–100)<input id="score" type="number" min="0" max="100" value="0"></label><label>Not<input id="note" placeholder="Eksikler, form vb."></label></div>
+      <button type="submit">Maçı listeye ekle</button>
+    </form>
+    <div id="manual-list" class="fixtures"></div>
+  </section>
+  <section class="panel">
+    <h2>Model kriterleri</h2>
+    <p class="muted">Son 10 maç, devre bazlı gol atma/yeme, iç saha-deplasman, xG/şut, kadro ve oran hareketleri.</p>
+    <div class="scoreline"><span>Minimum listeleme puanı</span><strong>65 / 100</strong></div>
+    <p class="small">Not: İlk sürüm fikstürleri API'den alır. Devre bazlı istatistik, sakatlık ve oran geçmişinin her ligde bulunması veri sağlayıcısına ve abonelik paketine bağlıdır. Eksik veri tahmin edilmez; puan eksik veriyle kesinleştirilmez.</p>
+  </section>
+</main>
+<footer>Bu araç istatistiksel analiz içindir; bahis sonucu garanti etmez. Sorumlu oynayın.</footer>
+<script src="/app.js"></script>
+</body></html>
