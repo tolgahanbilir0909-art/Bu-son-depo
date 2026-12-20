@@ -13,6 +13,7 @@ const BASE_URL = "https://api.goal-api.com/v1";
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
 
+// GOAL API istekleri
 async function goalRequest(endpoint) {
   const response = await fetch(`${BASE_URL}${endpoint}`, {
     headers: {
@@ -35,6 +36,7 @@ async function goalRequest(endpoint) {
   return data;
 }
 
+// API bağlantı kontrolü
 app.get("/api/status", (_req, res) => {
   res.json({
     configured: Boolean(API_KEY),
@@ -42,6 +44,7 @@ app.get("/api/status", (_req, res) => {
   });
 });
 
+// Günlük maçları getir
 app.get("/api/fixtures", async (req, res) => {
   if (!API_KEY) {
     return res.status(503).json({
@@ -69,26 +72,33 @@ app.get("/api/fixtures", async (req, res) => {
 
     const results = matches.map(m => ({
       fixture: {
-        id: m.id,
-        date: m.kickoffUtc || m.matchDate,
+        id: m.id || m.fixtureId || null,
+        date: m.kickoffUtc || m.matchDate || null,
         status: {
           short: m.matchStatus || "NS"
         }
       },
+
       teams: {
         home: {
+          id: m.homeTeam?.id || m.homeTeamId || null,
           name: m.homeTeamName ||
             m.homeTeam?.name || "Ev sahibi"
         },
+
         away: {
+          id: m.awayTeam?.id || m.awayTeamId || null,
           name: m.awayTeamName ||
             m.awayTeam?.name || "Deplasman"
         }
       },
+
       league: {
+        id: m.league?.id || m.leagueId || null,
         name: m.leagueName ||
           m.league?.name || "Lig"
       },
+
       goals: {
         home: m.homeTeamScore ?? null,
         away: m.awayTeamScore ?? null
@@ -111,18 +121,127 @@ app.get("/api/fixtures", async (req, res) => {
   }
 });
 
+// Takımın son maçlarını getir
 app.get("/api/team-last-matches", async (req, res) => {
-  res.status(501).json({
-    error: "Takım geçmişi entegrasyonu sonraki aşamada eklenecek."
-  });
+  if (!API_KEY) {
+    return res.status(503).json({
+      error: "API anahtarı tanımlanmamış."
+    });
+  }
+
+  const teamId = req.query.teamId;
+
+  if (!teamId) {
+    return res.status(400).json({
+      error: "teamId parametresi gerekli."
+    });
+  }
+
+  try {
+    const payload = await goalRequest(
+      `/teams/${encodeURIComponent(teamId)}/results`
+    );
+
+    res.json({
+      teamId,
+      data: payload.data || [],
+      count: Array.isArray(payload.data)
+        ? payload.data.length
+        : 0
+    });
+
+  } catch (error) {
+    console.error("Team matches error:", error.message);
+
+    res.status(502).json({
+      error: "Takım maç geçmişi alınamadı.",
+      details: error.message
+    });
+  }
 });
 
+// Takım istatistikleri
+app.get("/api/team-statistics", async (req, res) => {
+  if (!API_KEY) {
+    return res.status(503).json({
+      error: "API anahtarı tanımlanmamış."
+    });
+  }
+
+  const teamId = req.query.teamId;
+
+  if (!teamId) {
+    return res.status(400).json({
+      error: "teamId parametresi gerekli."
+    });
+  }
+
+  try {
+    const payload = await goalRequest(
+      `/teams/${encodeURIComponent(teamId)}/statistics`
+    );
+
+    res.json({
+      teamId,
+      data: payload.data || null
+    });
+
+  } catch (error) {
+    console.error("Team statistics error:", error.message);
+
+    res.status(502).json({
+      error: "Takım istatistikleri alınamadı.",
+      details: error.message
+    });
+  }
+});
+
+// Maç istatistikleri
+app.get("/api/fixture-statistics", async (req, res) => {
+  if (!API_KEY) {
+    return res.status(503).json({
+      error: "API anahtarı tanımlanmamış."
+    });
+  }
+
+  const fixtureId = req.query.fixtureId;
+
+  if (!fixtureId) {
+    return res.status(400).json({
+      error: "fixtureId parametresi gerekli."
+    });
+  }
+
+  try {
+    const payload = await goalRequest(
+      `/fixtures/${encodeURIComponent(fixtureId)}/statistics`
+    );
+
+    res.json({
+      fixtureId,
+      data: payload.data || []
+    });
+
+  } catch (error) {
+    console.error("Fixture statistics error:", error.message);
+
+    res.status(502).json({
+      error: "Maç istatistikleri alınamadı.",
+      details: error.message
+    });
+  }
+});
+
+// Ana sayfa
 app.get("*", (_req, res) => {
   res.sendFile(
     path.join(__dirname, "public", "index.html")
   );
 });
 
+// Sunucuyu başlat
 app.listen(PORT, () => {
-  console.log(`GOAL API analiz sunucusu ${PORT} portunda hazır`);
+  console.log(
+    `GOAL API analiz sunucusu ${PORT} portunda hazır`
+  );
 });
