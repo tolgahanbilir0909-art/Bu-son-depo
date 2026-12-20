@@ -6,5 +6,8 @@ function showFixtures(items){$('fixtures').innerHTML='';if(!items.length){$('fix
 $('load').addEventListener('click',async()=>{const date=$('date').value;$('message').textContent='Maçlar getiriliyor…';try{const r=await fetch(`/api/fixtures?date=${encodeURIComponent(date)}`);const d=await r.json();if(!r.ok)throw new Error(d.error||'Veri alınamadı');showFixtures(d.results);$('message').textContent=`${d.count} maç bulundu.`;}catch(e){$('message').textContent=e.message;}});
 $('manual').addEventListener('submit',e=>{e.preventDefault();manual.unshift({home:$('home').value,away:$('away').value,o1:$('odds1').value,o2:$('odds2').value,score:Number($('score').value),note:$('note').value});renderManual();e.target.reset();$('score').value=0;});
 function renderManual(){$('manual-list').innerHTML='';manual.forEach(m=>{const el=document.createElement('div');el.className='fixture';const safe=s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));el.innerHTML=`<strong>${safe(m.home)} – ${safe(m.away)}</strong><small>1Y KG: ${safe(m.o1||'—')} · 2Y KG: ${safe(m.o2||'—')} · Puan: ${m.score}/100</small><p>${safe(m.note)}</p>`;$('manual-list').appendChild(el);});}
+$('load').addEventListener('click',()=>{
+  alert('Buton çalışıyor!');
+});
 status();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
