@@ -10,7 +10,6 @@ $("date").value = new Date(
 let manual = [];
 const historyCache = new Map();
 
-// API bağlantı kontrolü
 async function status() {
   try {
     const r = await fetch("/api/status");
@@ -19,13 +18,11 @@ async function status() {
     $("status").textContent = d.configured
       ? "API bağlantısı hazır"
       : "API anahtarı bekleniyor";
-
   } catch {
     $("status").textContent = "Sunucu bağlantısı yok";
   }
 }
 
-// Güvenli metin
 function safe(value) {
   return String(value ?? "").replace(
     /[&<>"']/g,
@@ -39,7 +36,6 @@ function safe(value) {
   );
 }
 
-// Takım ID bul
 function getTeamId(team, fixture, item, side) {
   return (
     team?.id ||
@@ -56,7 +52,6 @@ function getTeamId(team, fixture, item, side) {
   );
 }
 
-// Takımın geçmiş maçlarını getir
 async function getTeamHistory(teamId) {
   if (!teamId) {
     throw new Error("Takım ID bilgisi bulunamadı.");
@@ -88,7 +83,6 @@ async function getTeamHistory(teamId) {
   }
 }
 
-// Skorları sayıya dönüştür
 function numberValue(value) {
   if (value === null || value === undefined || value === "") {
     return null;
@@ -98,7 +92,7 @@ function numberValue(value) {
   return Number.isFinite(n) ? n : null;
 }
 
-// Devre ve maç sonu skorlarını oku
+// Maç skorlarını oku
 function readScores(m) {
   const homeHT = numberValue(
     m.homeTeamHalftimeScore ??
@@ -128,16 +122,22 @@ function readScores(m) {
     homeHT === null ||
     awayHT === null ||
     homeFT === null ||
-    awayFT === null
+    awayFT === null ||
+    homeFT < homeHT ||
+    awayFT < awayHT
   ) {
     return null;
   }
 
-  if (homeFT < homeHT || awayFT < awayHT) {
-    return null;
-  }
-
   return {
+    homeHT,
+    awayHT,
+    homeFT,
+    awayFT,
+
+    homeSecond: homeFT - homeHT,
+    awaySecond: awayFT - awayHT,
+
     firstHalfKG: homeHT > 0 && awayHT > 0,
 
     secondHalfKG:
@@ -146,7 +146,7 @@ function readScores(m) {
   };
 }
 
-// İç saha / deplasman geçmişini hesapla
+// Takımın son maçlarını analiz et
 function calculateTeamHistory(matches, venue, teamName) {
   const normalize = value =>
     String(value || "").trim().toLowerCase();
@@ -160,13 +160,51 @@ function calculateTeamHistory(matches, venue, teamName) {
     if (venue === "home") return home === target;
     if (venue === "away") return away === target;
 
-    return true;
+    return home === target || away === target;
   });
 
   const valid = filtered
     .map(m => {
       const scores = readScores(m);
-      return scores ? { ...m, ...scores } : null;
+
+      if (!scores) return null;
+
+      const isHome =
+        normalize(m.homeTeamName) === target;
+
+      const scored = isHome
+        ? scores.homeFT
+        : scores.awayFT;
+
+      const conceded = isHome
+        ? scores.awayFT
+        : scores.homeFT;
+
+      const firstScored = isHome
+        ? scores.homeHT
+        : scores.awayHT;
+
+      const firstConceded = isHome
+        ? scores.awayHT
+        : scores.homeHT;
+
+      const secondScored = isHome
+        ? scores.homeSecond
+        : scores.awaySecond;
+
+      const secondConceded = isHome
+        ? scores.awaySecond
+        : scores.homeSecond;
+
+      return {
+        ...scores,
+        scored,
+        conceded,
+        firstScored,
+        firstConceded,
+        secondScored,
+        secondConceded
+      };
     })
     .filter(Boolean)
     .slice(0, 10);
@@ -177,21 +215,45 @@ function calculateTeamHistory(matches, venue, teamName) {
     return {
       count: 0,
       firstHalf: null,
-      secondHalf: null
+      secondHalf: null,
+      goalsFor: null,
+      goalsAgainst: null,
+      firstGoalsFor: null,
+      firstGoalsAgainst: null,
+      secondGoalsFor: null,
+      secondGoalsAgainst: null
     };
   }
 
-  const first = valid.filter(m => m.firstHalfKG).length;
-  const second = valid.filter(m => m.secondHalfKG).length;
+  const sum = key =>
+    valid.reduce((total, m) => total + m[key], 0);
+
+  const percentage = key =>
+    Math.round(
+      valid.filter(m => m[key]).length / count * 100
+    );
+
+  const average = key =>
+    Number((sum(key) / count).toFixed(2));
 
   return {
     count,
-    firstHalf: Math.round(first / count * 100),
-    secondHalf: Math.round(second / count * 100)
+
+    firstHalf: percentage("firstHalfKG"),
+    secondHalf: percentage("secondHalfKG"),
+
+    goalsFor: average("scored"),
+    goalsAgainst: average("conceded"),
+
+    firstGoalsFor: average("firstScored"),
+    firstGoalsAgainst: average("firstConceded"),
+
+    secondGoalsFor: average("secondScored"),
+    secondGoalsAgainst: average("secondConceded")
   };
 }
 
-// İki takımın analizini yap
+// İki takımın karşılaştırmalı analizi
 async function analyzeMatch(
   homeId,
   awayId,
@@ -199,8 +261,7 @@ async function analyzeMatch(
   homeName,
   awayName
 ) {
-  panel.textContent =
-    "İç saha ve deplasman verileri inceleniyor...";
+  panel.textContent = "Detaylı analiz yapılıyor...";
 
   try {
     const [homeMatches, awayMatches] = await Promise.all([
@@ -222,10 +283,11 @@ async function analyzeMatch(
 
     if (!home.count || !away.count) {
       panel.textContent =
-        "İç saha veya deplasman için yeterli devre skoru bulunamadı.";
+        "İç saha veya deplasman için yeterli geçmiş maç verisi bulunamadı.";
       return;
     }
 
+    // KG geçmiş performans göstergeleri
     const firstHalf = Math.round(
       (home.firstHalf + away.firstHalf) / 2
     );
@@ -234,8 +296,27 @@ async function analyzeMatch(
       (home.secondHalf + away.secondHalf) / 2
     );
 
+    // Hücum ve savunma göstergeleri
+    const attack = Math.round(
+      Math.min(
+        100,
+        ((home.goalsFor + away.goalsFor) / 2) * 40
+      )
+    );
+
+    const defense = Math.round(
+      Math.min(
+        100,
+        ((home.goalsAgainst + away.goalsAgainst) / 2) * 40
+      )
+    );
+
+    // Geçmiş performans bileşimi
     const score = Math.round(
-      (firstHalf + secondHalf) / 2
+      firstHalf * 0.35 +
+      secondHalf * 0.35 +
+      attack * 0.15 +
+      defense * 0.15
     );
 
     const total = home.count + away.count;
@@ -246,60 +327,64 @@ async function analyzeMatch(
       "Düşük veri kapsamı";
 
     panel.innerHTML = `
-      <strong>İç Saha / Deplasman Analizi</strong>
+      <h3>DETAYLI MAÇ ANALİZİ</h3>
 
-      <p>
-        <b>${safe(homeName)}</b> iç saha:
-        ${home.count} geçerli maç
-      </p>
+      <h4>${safe(homeName)} - İç Saha</h4>
 
-      <p>
-        İlk yarı KG geçmişi:
-        %${home.firstHalf}
-      </p>
-
-      <p>
-        İkinci yarı KG geçmişi:
-        %${home.secondHalf}
-      </p>
+      <p>İncelenen maç: ${home.count}</p>
+      <p>Maç başına atılan gol: ${home.goalsFor}</p>
+      <p>Maç başına yenilen gol: ${home.goalsAgainst}</p>
+      <p>İlk yarı atılan gol: ${home.firstGoalsFor}</p>
+      <p>İlk yarı yenilen gol: ${home.firstGoalsAgainst}</p>
+      <p>İkinci yarı atılan gol: ${home.secondGoalsFor}</p>
+      <p>İkinci yarı yenilen gol: ${home.secondGoalsAgainst}</p>
+      <p>İlk yarı KG geçmişi: %${home.firstHalf}</p>
+      <p>İkinci yarı KG geçmişi: %${home.secondHalf}</p>
 
       <hr>
 
-      <p>
-        <b>${safe(awayName)}</b> deplasman:
-        ${away.count} geçerli maç
-      </p>
+      <h4>${safe(awayName)} - Deplasman</h4>
 
-      <p>
-        İlk yarı KG geçmişi:
-        %${away.firstHalf}
-      </p>
-
-      <p>
-        İkinci yarı KG geçmişi:
-        %${away.secondHalf}
-      </p>
+      <p>İncelenen maç: ${away.count}</p>
+      <p>Maç başına atılan gol: ${away.goalsFor}</p>
+      <p>Maç başına yenilen gol: ${away.goalsAgainst}</p>
+      <p>İlk yarı atılan gol: ${away.firstGoalsFor}</p>
+      <p>İlk yarı yenilen gol: ${away.firstGoalsAgainst}</p>
+      <p>İkinci yarı atılan gol: ${away.secondGoalsFor}</p>
+      <p>İkinci yarı yenilen gol: ${away.secondGoalsAgainst}</p>
+      <p>İlk yarı KG geçmişi: %${away.firstHalf}</p>
+      <p>İkinci yarı KG geçmişi: %${away.secondHalf}</p>
 
       <hr>
 
-      <p>İlk yarı KG ortak göstergesi: %${firstHalf}</p>
-      <p>İkinci yarı KG ortak göstergesi: %${secondHalf}</p>
+      <h3>ORTAK GÖSTERGELER</h3>
 
-      <h3>Geçmiş Performans: ${score}/100</h3>
+      <p>İlk yarı KG: %${firstHalf}</p>
+      <p>İkinci yarı KG: %${secondHalf}</p>
+      <p>Hücum göstergesi: ${attack}/100</p>
+      <p>Savunma göstergesi: ${defense}/100</p>
+
+      <h2>Genel Performans: ${score}/100</h2>
 
       <p>Veri kapsamı: ${total} geçerli takım-maçı kaydı</p>
-      <p>Güven bilgisi: ${confidence}</p>
+
+      <p>Veri durumu: ${confidence}</p>
 
       <strong>
         ${score >= 65
           ? "65+ inceleme listesine uygun"
-          : "65 puan altı"}
+          : "65 puan altında"}
       </strong>
+
+      <p>
+        Rakip gücü: Henüz hesaplanmadı.
+        Lig sıralaması verisi gerekli.
+      </p>
 
       <small>
         Bu puan geçmiş performans göstergesidir.
         Gerçek kazanma olasılığı veya kesin tahmin değildir.
-        Örneklem sayısı ve veri kalitesi sonucu etkiler.
+        Eksik devre skorlu maçlar hesaba katılmamıştır.
       </small>
     `;
 
@@ -350,14 +435,14 @@ function showFixtures(items) {
       } · ${matchStatus.short || matchStatus.kısa || ""}`;
 
     const analyzeButton = document.createElement("button");
-    analyzeButton.textContent = "Analiz Et";
+    analyzeButton.textContent = "Detaylı Analiz Et";
 
     const panel = document.createElement("div");
     panel.className = "analysis-result";
 
     analyzeButton.addEventListener("click", async () => {
       analyzeButton.disabled = true;
-      analyzeButton.textContent = "İnceleniyor...";
+      analyzeButton.textContent = "Analiz ediliyor...";
 
       await analyzeMatch(
         homeId,
@@ -376,12 +461,11 @@ function showFixtures(items) {
   });
 }
 
-// API'den maçları getir
+// Maçları getir
 $("load").addEventListener("click", async () => {
   const date = $("date").value;
 
   $("message").textContent = "Maçlar getiriliyor...";
-
   historyCache.clear();
 
   try {
@@ -401,7 +485,7 @@ $("load").addEventListener("click", async () => {
     showFixtures(matches);
 
     $("message").textContent =
-      `${matches.length} maç bulundu. Analiz etmek istediğin maça bas.`;
+      `${matches.length} maç bulundu.`;
 
   } catch (e) {
     $("message").textContent = "Hata: " + e.message;
@@ -449,7 +533,7 @@ function renderManual() {
   });
 }
 
-// Başlangıç işlemleri
+// Başlangıç
 status();
 
 if ("serviceWorker" in navigator) {
