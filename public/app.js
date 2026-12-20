@@ -45,10 +45,14 @@ function getTeamId(team, fixture, item, side) {
     team?.id ||
     team?.teamId ||
     (side === "home"
-      ? item.homeTeamId || item.home_team_id ||
-        item.homeTeam?.id || fixture.homeTeamId
-      : item.awayTeamId || item.away_team_id ||
-        item.awayTeam?.id || fixture.awayTeamId)
+      ? item.homeTeamId ||
+        item.home_team_id ||
+        item.homeTeam?.id ||
+        fixture.homeTeamId
+      : item.awayTeamId ||
+        item.away_team_id ||
+        item.awayTeam?.id ||
+        fixture.awayTeamId)
   );
 }
 
@@ -94,7 +98,7 @@ function numberValue(value) {
   return Number.isFinite(n) ? n : null;
 }
 
-// Maçın devre skorlarını oku
+// Devre ve maç sonu skorlarını oku
 function readScores(m) {
   const homeHT = numberValue(
     m.homeTeamHalftimeScore ??
@@ -129,10 +133,7 @@ function readScores(m) {
     return null;
   }
 
-  if (
-    homeFT < homeHT ||
-    awayFT < awayHT
-  ) {
+  if (homeFT < homeHT || awayFT < awayHT) {
     return null;
   }
 
@@ -145,9 +146,24 @@ function readScores(m) {
   };
 }
 
-// Takımın son 10 geçerli maçını hesapla
-function calculateTeamHistory(matches) {
-  const valid = matches
+// İç saha / deplasman geçmişini hesapla
+function calculateTeamHistory(matches, venue, teamName) {
+  const normalize = value =>
+    String(value || "").trim().toLowerCase();
+
+  const target = normalize(teamName);
+
+  const filtered = matches.filter(m => {
+    const home = normalize(m.homeTeamName);
+    const away = normalize(m.awayTeamName);
+
+    if (venue === "home") return home === target;
+    if (venue === "away") return away === target;
+
+    return true;
+  });
+
+  const valid = filtered
     .map(m => {
       const scores = readScores(m);
       return scores ? { ...m, ...scores } : null;
@@ -175,9 +191,16 @@ function calculateTeamHistory(matches) {
   };
 }
 
-// İki takımın geçmiş verilerini karşılaştır
-async function analyzeMatch(homeId, awayId, panel) {
-  panel.textContent = "Takımların geçmiş maçları inceleniyor...";
+// İki takımın analizini yap
+async function analyzeMatch(
+  homeId,
+  awayId,
+  panel,
+  homeName,
+  awayName
+) {
+  panel.textContent =
+    "İç saha ve deplasman verileri inceleniyor...";
 
   try {
     const [homeMatches, awayMatches] = await Promise.all([
@@ -185,12 +208,21 @@ async function analyzeMatch(homeId, awayId, panel) {
       getTeamHistory(awayId)
     ]);
 
-    const home = calculateTeamHistory(homeMatches);
-    const away = calculateTeamHistory(awayMatches);
+    const home = calculateTeamHistory(
+      homeMatches,
+      "home",
+      homeName
+    );
+
+    const away = calculateTeamHistory(
+      awayMatches,
+      "away",
+      awayName
+    );
 
     if (!home.count || !away.count) {
       panel.textContent =
-        "Yeterli devre skoru verisi bulunamadı. Analiz yapılamadı.";
+        "İç saha veya deplasman için yeterli devre skoru bulunamadı.";
       return;
     }
 
@@ -206,38 +238,57 @@ async function analyzeMatch(homeId, awayId, panel) {
       (firstHalf + secondHalf) / 2
     );
 
+    const total = home.count + away.count;
+
+    const confidence =
+      total >= 16 ? "Yüksek veri kapsamı" :
+      total >= 10 ? "Orta veri kapsamı" :
+      "Düşük veri kapsamı";
+
     panel.innerHTML = `
-      <strong>Geçmiş Performans Analizi</strong>
+      <strong>İç Saha / Deplasman Analizi</strong>
 
       <p>
-        <b>İlk yarı KG göstergesi:</b>
-        %${firstHalf}
-      </p>
-
-      <p>
-        <b>İkinci yarı KG göstergesi:</b>
-        %${secondHalf}
-      </p>
-
-      <p>
-        <b>Ev sahibi geçmiş verisi:</b>
+        <b>${safe(homeName)}</b> iç saha:
         ${home.count} geçerli maç
       </p>
 
       <p>
-        <b>Deplasman geçmiş verisi:</b>
+        İlk yarı KG geçmişi:
+        %${home.firstHalf}
+      </p>
+
+      <p>
+        İkinci yarı KG geçmişi:
+        %${home.secondHalf}
+      </p>
+
+      <hr>
+
+      <p>
+        <b>${safe(awayName)}</b> deplasman:
         ${away.count} geçerli maç
       </p>
 
       <p>
-        <b>Genel geçmiş performans puanı:</b>
-        ${score}/100
+        İlk yarı KG geçmişi:
+        %${away.firstHalf}
       </p>
 
       <p>
-        <b>Veri durumu:</b>
-        ${home.count + away.count} geçerli takım-maçı kaydı
+        İkinci yarı KG geçmişi:
+        %${away.secondHalf}
       </p>
+
+      <hr>
+
+      <p>İlk yarı KG ortak göstergesi: %${firstHalf}</p>
+      <p>İkinci yarı KG ortak göstergesi: %${secondHalf}</p>
+
+      <h3>Geçmiş Performans: ${score}/100</h3>
+
+      <p>Veri kapsamı: ${total} geçerli takım-maçı kaydı</p>
+      <p>Güven bilgisi: ${confidence}</p>
 
       <strong>
         ${score >= 65
@@ -246,8 +297,9 @@ async function analyzeMatch(homeId, awayId, panel) {
       </strong>
 
       <small>
-        Bu değerler geçmiş maçlardan hesaplanmıştır.
-        Kesin maç tahmini veya kazanma olasılığı değildir.
+        Bu puan geçmiş performans göstergesidir.
+        Gerçek kazanma olasılığı veya kesin tahmin değildir.
+        Örneklem sayısı ve veri kalitesi sonucu etkiler.
       </small>
     `;
 
@@ -307,7 +359,13 @@ function showFixtures(items) {
       analyzeButton.disabled = true;
       analyzeButton.textContent = "İnceleniyor...";
 
-      await analyzeMatch(homeId, awayId, panel);
+      await analyzeMatch(
+        homeId,
+        awayId,
+        panel,
+        homeName,
+        awayName
+      );
 
       analyzeButton.disabled = false;
       analyzeButton.textContent = "Tekrar Analiz Et";
