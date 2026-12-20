@@ -15,6 +15,10 @@ app.use(express.static(path.join(__dirname, "public")));
 
 // GOAL API istekleri
 async function goalRequest(endpoint) {
+  if (!API_KEY) {
+    throw new Error("GOAL_API_KEY tanımlanmamış.");
+  }
+
   const response = await fetch(`${BASE_URL}${endpoint}`, {
     headers: {
       Authorization: `Bearer ${API_KEY}`,
@@ -44,7 +48,7 @@ app.get("/api/status", (_req, res) => {
   });
 });
 
-// Günlük maçları getir
+// Günlük veya geçmiş tarihli maçları getir
 app.get("/api/fixtures", async (req, res) => {
   if (!API_KEY) {
     return res.status(503).json({
@@ -227,6 +231,45 @@ app.get("/api/fixture-statistics", async (req, res) => {
 
     res.status(502).json({
       error: "Maç istatistikleri alınamadı.",
+      details: error.message
+    });
+  }
+});
+
+// Maç gol olayları
+app.get("/api/fixture-events", async (req, res) => {
+  if (!API_KEY) {
+    return res.status(503).json({
+      error: "API anahtarı tanımlanmamış."
+    });
+  }
+
+  const fixtureId = req.query.fixtureId;
+
+  if (!fixtureId) {
+    return res.status(400).json({
+      error: "fixtureId parametresi gerekli."
+    });
+  }
+
+  try {
+    const payload = await goalRequest(
+      `/fixtures/${encodeURIComponent(fixtureId)}/events`
+    );
+
+    res.json({
+      fixtureId,
+      data: payload.data || [],
+      count: Array.isArray(payload.data)
+        ? payload.data.length
+        : 0
+    });
+
+  } catch (error) {
+    console.error("Fixture events error:", error.message);
+
+    res.status(502).json({
+      error: "Maç olayları alınamadı.",
       details: error.message
     });
   }
