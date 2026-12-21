@@ -1,685 +1,350 @@
 
-const $ = id => document.getElementById(id);
+// ==========================================
+// ORAN VE GEÇMİŞ MAÇ TEST MODÜLÜ
+// ==========================================
 
-const today = new Date();
+const testDateInput = $("test-date");
 
-$("date").value = new Date(
-  today.getTime() - today.getTimezoneOffset() * 60000
-).toISOString().slice(0, 10);
-
-let manual = [];
-let historyCache = new Map();
-let currentFixtures = [];
-
-const MAX_MATCHES = 20;
-const MIN_SCORE = 65;
-const CONCURRENCY = 3;
-
-// Sıralama alanını oluştur
-function createRankingArea() {
-  let area = $("rankings");
-
-  if (!area) {
-    area = document.createElement("div");
-    area.id = "rankings";
-
-    $("fixtures").parentNode.insertBefore(
-      area,
-      $("fixtures")
-    );
-  }
-
-  return area;
+if (testDateInput) {
+  testDateInput.value = $("date").value;
 }
 
-// API bağlantısı
-async function status() {
-  try {
-    const r = await fetch("/api/status");
-    const d = await r.json();
+let testRecords = [];
 
-    $("status").textContent = d.configured
-      ? "API bağlantısı hazır"
-      : "API anahtarı bekleniyor";
-  } catch {
-    $("status").textContent = "Sunucu bağlantısı yok";
-  }
-}
+// Deneysel oran aralıkları
+const ODDS_PROFILE = {
+  home: [2.20, 2.60],
+  draw: [3.20, 3.70],
+  away: [2.60, 3.10],
+  over25: [1.60, 1.90],
+  btts: [1.45, 1.70]
+};
 
-// Güvenli metin
-function safe(value) {
-  return String(value ?? "").replace(
-    /[&<>"']/g,
-    c => ({
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#39;"
-    }[c])
-  );
-}
-
-// Takım ID
-function getTeamId(team, fixture, item, side) {
-  return (
-    team?.id ||
-    team?.teamId ||
-    (side === "home"
-      ? item.homeTeamId ||
-        item.home_team_id ||
-        item.homeTeam?.id ||
-        fixture.homeTeamId
-      : item.awayTeamId ||
-        item.away_team_id ||
-        item.awayTeam?.id ||
-        fixture.awayTeamId)
-  );
-}
-
-// Maç bilgilerini düzenle
-function normalizeFixture(x) {
-  const fixture = x.fixture || x.maç || {};
-  const teams = x.teams || x.takımlar || {};
-
-  const home = teams.home || teams.ev || {};
-  const away = teams.away || teams.deplasman || {};
-
-  const league = x.league || x.lig || {};
-
-  return {
-    homeName: home.name || home.isim || "Ev sahibi",
-    awayName: away.name || away.isim || "Deplasman",
-    homeId: getTeamId(home, fixture, x, "home"),
-    awayId: getTeamId(away, fixture, x, "away"),
-    league: league.name || league.isim || "Lig",
-    date: fixture.date || fixture.tarih
-  };
-}
-
-// Takım geçmişini getir
-async function getTeamHistory(teamId) {
-  if (!teamId) {
-    throw new Error("Takım ID bulunamadı.");
-  }
-
-  if (historyCache.has(teamId)) {
-    return historyCache.get(teamId);
-  }
-
-  const promise = fetch(
-    `/api/team-last-matches?teamId=${encodeURIComponent(teamId)}`
-  ).then(async r => {
-    const d = await r.json();
-
-    if (!r.ok) {
-      throw new Error(d.error || "Geçmiş maç alınamadı.");
-    }
-
-    return d.data || d.results || [];
-  });
-
-  historyCache.set(teamId, promise);
-
-  try {
-    return await promise;
-  } catch (e) {
-    historyCache.delete(teamId);
-    throw e;
-  }
-}
-
-// Sayısal değer
-function numberValue(value) {
-  if (value === null || value === undefined || value === "") {
-    return null;
-  }
-
+function isInRange(value, range) {
   const n = Number(value);
-  return Number.isFinite(n) ? n : null;
+  return n >= range[0] && n <= range[1];
 }
 
-// Devre ve maç sonu skorları
-function readScores(m) {
-  const homeHT = numberValue(
-    m.homeTeamHalftimeScore ??
-    m.home_team_halftime_score ??
-    m.homeHalftimeScore
+// Beş oran koşulunun tamamı eşleşmeli
+function matchesOddsProfile(odds) {
+  return (
+    isInRange(odds.home, ODDS_PROFILE.home) &&
+    isInRange(odds.draw, ODDS_PROFILE.draw) &&
+    isInRange(odds.away, ODDS_PROFILE.away) &&
+    isInRange(odds.over25, ODDS_PROFILE.over25) &&
+    isInRange(odds.btts, ODDS_PROFILE.btts)
   );
+}
 
-  const awayHT = numberValue(
-    m.awayTeamHalftimeScore ??
-    m.away_team_halftime_score ??
-    m.awayHalftimeScore
-  );
+function formatDate(value) {
+  if (!value) return "Tarih yok";
 
-  const homeFT = numberValue(
-    m.homeTeamScore ??
-    m.home_team_score ??
-    m.homeScore
-  );
+  return new Date(value + "T12:00:00")
+    .toLocaleDateString("tr-TR");
+}
 
-  const awayFT = numberValue(
-    m.awayTeamScore ??
-    m.away_team_score ??
-    m.awayScore
-  );
+function oddsText(odds) {
+  return `1: ${odds.home} · X: ${odds.draw} · 2: ${odds.away} · Üst: ${odds.over25} · KG: ${odds.btts}`;
+}
 
-  if (
-    homeHT === null ||
-    awayHT === null ||
-    homeFT === null ||
-    awayFT === null ||
-    homeFT < homeHT ||
-    awayFT < awayHT
-  ) {
-    return null;
+// Test kayıtlarını sunucudan getir
+async function loadTestRecords() {
+  const response = await fetch("/api/tests");
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.error || "Test kayıtları alınamadı.");
   }
 
-  return {
-    homeHT,
-    awayHT,
-    homeFT,
-    awayFT,
-    homeSecond: homeFT - homeHT,
-    awaySecond: awayFT - awayHT,
-    firstHalfKG: homeHT > 0 && awayHT > 0,
-    secondHalfKG:
-      homeFT - homeHT > 0 &&
-      awayFT - awayHT > 0
-  };
+  testRecords = data.data || [];
+
+  renderTestRecords();
+  renderTestStatistics();
 }
 
-// Takım performansı
-function calculateTeamHistory(matches, venue, teamName) {
-  const normalize = value =>
-    String(value || "").trim().toLowerCase();
+// Yeni maç öncesi tahmin kaydet
+$("test-form").addEventListener("submit", async event => {
+  event.preventDefault();
 
-  const target = normalize(teamName);
+  const button = event.target.querySelector(
+    'button[type="submit"]'
+  );
 
-  const filtered = matches.filter(m => {
-    const home = normalize(m.homeTeamName);
-    const away = normalize(m.awayTeamName);
+  button.disabled = true;
+  $("test-message").textContent = "Tahmin kaydediliyor...";
 
-    if (venue === "home") return home === target;
-    if (venue === "away") return away === target;
+  const payload = {
+    home: $("test-home").value.trim(),
+    away: $("test-away").value.trim(),
+    date: $("test-date").value,
+    league: $("test-league").value.trim(),
 
-    return home === target || away === target;
-  });
+    odds: {
+      home: Number($("test-o1").value),
+      draw: Number($("test-ox").value),
+      away: Number($("test-o2").value),
+      over25: Number($("test-over").value),
+      btts: Number($("test-btts").value)
+    },
 
-  const valid = filtered
-    .map(m => {
-      const s = readScores(m);
-      if (!s) return null;
+    score: Number($("test-score").value),
+    note: $("test-note").value.trim()
+  };
 
-      const isHome =
-        normalize(m.homeTeamName) === target;
+  try {
+    const response = await fetch("/api/tests", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    });
 
-      return {
-        firstHalfKG: s.firstHalfKG,
-        secondHalfKG: s.secondHalfKG,
+    const data = await response.json();
 
-        scored: isHome ? s.homeFT : s.awayFT,
-        conceded: isHome ? s.awayFT : s.homeFT,
+    if (!response.ok) {
+      throw new Error(data.error || "Tahmin kaydedilemedi.");
+    }
 
-        firstScored: isHome ? s.homeHT : s.awayHT,
-        firstConceded: isHome ? s.awayHT : s.homeHT,
+    event.target.reset();
+    $("test-score").value = 65;
+    $("test-date").value = $("date").value;
 
-        secondScored: isHome ? s.homeSecond : s.awaySecond,
-        secondConceded: isHome ? s.awaySecond : s.homeSecond
-      };
-    })
-    .filter(Boolean)
-    .slice(0, 10);
+    $("test-message").textContent =
+      "Tahmin başarıyla kaydedildi.";
 
-  const count = valid.length;
+    await loadTestRecords();
 
-  if (!count) return { count: 0 };
+  } catch (error) {
+    $("test-message").textContent =
+      "Hata: " + error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 
-  const avg = key =>
-    Number((
-      valid.reduce((sum, m) => sum + m[key], 0) / count
-    ).toFixed(2));
+// Maç sonuçlandırma formu
+async function settleTest(id, form) {
+  const payload = {
+    htHome: Number(form.querySelector('[name="htHome"]').value),
+    htAway: Number(form.querySelector('[name="htAway"]').value),
+    ftHome: Number(form.querySelector('[name="ftHome"]').value),
+    ftAway: Number(form.querySelector('[name="ftAway"]').value)
+  };
 
-  const pct = key =>
-    Math.round(
-      valid.filter(m => m[key]).length / count * 100
+  const button = form.querySelector("button");
+  button.disabled = true;
+  button.textContent = "Kaydediliyor...";
+
+  try {
+    const response = await fetch(
+      `/api/tests/${encodeURIComponent(id)}/settle`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(payload)
+      }
     );
 
-  return {
-    count,
-    firstHalf: pct("firstHalfKG"),
-    secondHalf: pct("secondHalfKG"),
-    goalsFor: avg("scored"),
-    goalsAgainst: avg("conceded"),
-    firstGoalsFor: avg("firstScored"),
-    firstGoalsAgainst: avg("firstConceded"),
-    secondGoalsFor: avg("secondScored"),
-    secondGoalsAgainst: avg("secondConceded")
-  };
-}
+    const data = await response.json();
 
-// Bir maçı analiz et
-async function analyzeMatch(match) {
-  const [homeMatches, awayMatches] = await Promise.all([
-    getTeamHistory(match.homeId),
-    getTeamHistory(match.awayId)
-  ]);
-
-  const home = calculateTeamHistory(
-    homeMatches, "home", match.homeName
-  );
-
-  const away = calculateTeamHistory(
-    awayMatches, "away", match.awayName
-  );
-
-  if (!home.count || !away.count) {
-    return {
-      ...match,
-      valid: false,
-      reason: "Yetersiz devre verisi"
-    };
-  }
-
-  const firstHalf = Math.round(
-    (home.firstHalf + away.firstHalf) / 2
-  );
-
-  const secondHalf = Math.round(
-    (home.secondHalf + away.secondHalf) / 2
-  );
-
-  const attack = Math.min(
-    100,
-    Math.round(
-      ((home.goalsFor + away.goalsFor) / 2) * 40
-    )
-  );
-
-  const defense = Math.min(
-    100,
-    Math.round(
-      ((home.goalsAgainst + away.goalsAgainst) / 2) * 40
-    )
-  );
-
-  const score = Math.round(
-    firstHalf * 0.35 +
-    secondHalf * 0.35 +
-    attack * 0.15 +
-    defense * 0.15
-  );
-
-  return {
-    ...match,
-    valid: true,
-    home,
-    away,
-    firstHalf,
-    secondHalf,
-    attack,
-    defense,
-    score,
-    count: home.count + away.count
-  };
-}
-
-// Sınırlı sayıda eşzamanlı analiz
-async function analyzeAll(matches) {
-  const results = [];
-  let next = 0;
-  let completed = 0;
-
-  async function worker() {
-    while (next < matches.length) {
-      const index = next++;
-      const match = matches[index];
-
-      try {
-        const result = await analyzeMatch(match);
-        results[index] = result;
-      } catch (e) {
-        results[index] = {
-          ...match,
-          valid: false,
-          reason: e.message
-        };
-      }
-
-      completed++;
-
-      $("message").textContent =
-        `Analiz yapılıyor: ${completed}/${matches.length}`;
-    }
-  }
-
-  const workers = Array.from(
-    { length: Math.min(CONCURRENCY, matches.length) },
-    () => worker()
-  );
-
-  await Promise.all(workers);
-
-  return results.filter(Boolean);
-}
-
-// Sıralama kartı
-function rankingCard(item, value, label) {
-  const el = document.createElement("div");
-  el.className = "fixture";
-
-  const title = document.createElement("strong");
-  title.textContent =
-    `${item.homeName} – ${item.awayName}`;
-
-  const info = document.createElement("small");
-  info.textContent =
-    `${item.league} · ${label}: %${value}`;
-
-  const score = document.createElement("p");
-  score.textContent =
-    `Genel performans: ${item.score}/100`;
-
-  el.append(title, info, score);
-  return el;
-}
-
-// Sıralamaları göster
-function renderRankings(results) {
-  const area = createRankingArea();
-  area.innerHTML = "";
-
-  const valid = results.filter(
-    m => m.valid && m.score >= MIN_SCORE
-  );
-
-  const overall = [...valid]
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 20);
-
-  const first = [...valid]
-    .sort((a, b) => b.firstHalf - a.firstHalf)
-    .slice(0, 20);
-
-  const second = [...valid]
-    .sort((a, b) => b.secondHalf - a.secondHalf)
-    .slice(0, 20);
-
-  const heading = document.createElement("h2");
-  heading.textContent = "65+ PUANLI MAÇLAR";
-  area.appendChild(heading);
-
-  const summary = document.createElement("p");
-  summary.textContent =
-    `${valid.length} maç 65 puan ve üzeri. ` +
-    `${results.filter(m => !m.valid).length} maçta yeterli veri yok.`;
-
-  area.appendChild(summary);
-
-  function section(title, items, key, label) {
-    const h = document.createElement("h3");
-    h.textContent = title;
-    area.appendChild(h);
-
-    if (!items.length) {
-      const empty = document.createElement("p");
-      empty.textContent = "Bu listede uygun maç bulunamadı.";
-      area.appendChild(empty);
-      return;
+    if (!response.ok) {
+      throw new Error(data.error || "Sonuç kaydedilemedi.");
     }
 
-    items.forEach(item => {
-      area.appendChild(
-        rankingCard(item, item[key], label)
-      );
-    });
+    await loadTestRecords();
+
+  } catch (error) {
+    alert(error.message);
+    button.disabled = false;
+    button.textContent = "Sonucu kaydet";
   }
-
-  section(
-    "En yüksek genel performans puanları",
-    overall,
-    "score",
-    "Puan"
-  );
-
-  section(
-    "İlk yarı KG sıralaması",
-    first,
-    "firstHalf",
-    "İlk yarı KG"
-  );
-
-  section(
-    "İkinci yarı KG sıralaması",
-    second,
-    "secondHalf",
-    "İkinci yarı KG"
-  );
 }
 
-// Detaylı analiz görünümü
-function showDetail(match, panel) {
-  if (!match.valid) {
-    panel.textContent = match.reason || "Analiz yapılamadı.";
+// Test kayıtlarını ekrana bas
+function renderTestRecords() {
+  const container = $("test-list");
+  container.innerHTML = "";
+
+  if (!testRecords.length) {
+    container.textContent = "Henüz test kaydı bulunmuyor.";
     return;
   }
 
-  panel.innerHTML = `
-    <h3>DETAYLI ANALİZ</h3>
-
-    <h4>${safe(match.homeName)} - İç saha</h4>
-    <p>Geçerli maç: ${match.home.count}</p>
-    <p>Atılan gol ortalaması: ${match.home.goalsFor}</p>
-    <p>Yenilen gol ortalaması: ${match.home.goalsAgainst}</p>
-    <p>İlk yarı KG: %${match.home.firstHalf}</p>
-    <p>İkinci yarı KG: %${match.home.secondHalf}</p>
-
-    <hr>
-
-    <h4>${safe(match.awayName)} - Deplasman</h4>
-    <p>Geçerli maç: ${match.away.count}</p>
-    <p>Atılan gol ortalaması: ${match.away.goalsFor}</p>
-    <p>Yenilen gol ortalaması: ${match.away.goalsAgainst}</p>
-    <p>İlk yarı KG: %${match.away.firstHalf}</p>
-    <p>İkinci yarı KG: %${match.away.secondHalf}</p>
-
-    <hr>
-
-    <p>Ortak ilk yarı KG: %${match.firstHalf}</p>
-    <p>Ortak ikinci yarı KG: %${match.secondHalf}</p>
-    <p>Hücum göstergesi: ${match.attack}/100</p>
-    <p>Savunma göstergesi: ${match.defense}/100</p>
-
-    <h3>Performans puanı: ${match.score}/100</h3>
-
-    <p>Veri kapsamı: ${match.count} takım-maçı kaydı</p>
-
-    <small>
-      Bu değerler geçmiş performans göstergesidir.
-      Kesin tahmin veya kazanma olasılığı değildir.
-    </small>
-  `;
-}
-
-// Maç listesini göster
-function showFixtures(items, analyzed = []) {
-  const container = $("fixtures");
-  container.innerHTML = "";
-
-  items.forEach((x, index) => {
-    const match = analyzed[index] || normalizeFixture(x);
-
+  testRecords.forEach(record => {
     const el = document.createElement("div");
     el.className = "fixture";
 
     const title = document.createElement("strong");
     title.textContent =
-      `${match.homeName} – ${match.awayName}`;
+      `${record.home} – ${record.away}`;
 
     const info = document.createElement("small");
     info.textContent =
-      `${match.league} · ${
-        match.date
-          ? new Date(match.date).toLocaleString("tr-TR")
-          : ""
-      }`;
+      `${record.league || "Lig belirtilmedi"} · ${formatDate(record.date)}`;
 
-    const button = document.createElement("button");
-    button.textContent = "Detaylı Analiz";
+    const odds = document.createElement("p");
+    odds.textContent = oddsText(record.odds);
 
-    const panel = document.createElement("div");
-    panel.className = "analysis-result";
+    const score = document.createElement("p");
+    score.textContent =
+      `Model puanı: ${record.score}/100`;
 
-    button.addEventListener("click", async () => {
-      if (!match.valid && !match.homeId) {
-        panel.textContent = "Takım ID bilgisi bulunamadı.";
-        return;
-      }
+    const profile = document.createElement("p");
+    profile.textContent = matchesOddsProfile(record.odds)
+      ? "Oran profili: EŞLEŞİYOR"
+      : "Oran profili: EŞLEŞMİYOR";
 
-      button.disabled = true;
-      button.textContent = "İnceleniyor...";
+    el.append(title, info, odds, score, profile);
 
-      try {
-        const result = match.valid
-          ? match
-          : await analyzeMatch(match);
+    if (record.note) {
+      const note = document.createElement("p");
+      note.textContent = "Not: " + record.note;
+      el.appendChild(note);
+    }
 
-        showDetail(result, panel);
-      } catch (e) {
-        panel.textContent = "Analiz hatası: " + e.message;
-      }
+    if (record.settled && record.result) {
+      const result = document.createElement("p");
 
-      button.disabled = false;
-      button.textContent = "Tekrar Analiz";
-    });
+      result.textContent =
+        `İlk yarı: ${record.result.htHome}-${record.result.htAway} · ` +
+        `Maç sonu: ${record.result.ftHome}-${record.result.ftAway}`;
 
-    el.append(title, info, button, panel);
+      const outcome = document.createElement("strong");
+
+      outcome.textContent = record.result.success
+        ? "BAŞARILI: İki devrede de KG"
+        : "BAŞARISIZ: İki devrede KG gerçekleşmedi";
+
+      outcome.style.color = record.result.success
+        ? "#16a34a"
+        : "#dc2626";
+
+      el.append(result, outcome);
+
+    } else {
+      const form = document.createElement("form");
+      form.className = "settle-form";
+
+      form.innerHTML = `
+        <h4>Maç sonucunu gir</h4>
+        <div class="two">
+          <label>İlk yarı ev sahibi
+            <input name="htHome" type="number" min="0" max="30" step="1" required>
+          </label>
+          <label>İlk yarı deplasman
+            <input name="htAway" type="number" min="0" max="30" step="1" required>
+          </label>
+        </div>
+        <div class="two">
+          <label>Maç sonu ev sahibi
+            <input name="ftHome" type="number" min="0" max="30" step="1" required>
+          </label>
+          <label>Maç sonu deplasman
+            <input name="ftAway" type="number" min="0" max="30" step="1" required>
+          </label>
+        </div>
+        <button type="submit">Sonucu kaydet</button>
+      `;
+
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        settleTest(record.id, form);
+      });
+
+      el.appendChild(form);
+    }
+
     container.appendChild(el);
   });
 }
 
-// Maçları getir ve otomatik analiz et
-$("load").addEventListener("click", async () => {
-  const date = $("date").value;
+// Test istatistikleri
+function renderTestStatistics() {
+  const container = $("test-stats");
 
-  $("message").textContent = "Maçlar getiriliyor...";
+  const settled = testRecords.filter(x => x.settled);
+  const pending = testRecords.filter(x => !x.settled);
 
-  historyCache.clear();
+  const successful = settled.filter(
+    x => x.result?.success
+  );
 
-  createRankingArea().innerHTML = "";
-  $("fixtures").innerHTML = "";
+  const failed = settled.filter(
+    x => x.result && !x.result.success
+  );
 
-  try {
-    const r = await fetch(
-      `/api/fixtures?date=${encodeURIComponent(date)}`
-    );
+  const profileRecords = settled.filter(
+    x => matchesOddsProfile(x.odds)
+  );
 
-    const d = await r.json();
+  const profileSuccess = profileRecords.filter(
+    x => x.result?.success
+  );
 
-    if (!r.ok) {
-      throw new Error(d.error || "Maçlar alınamadı.");
-    }
+  const percentage = (a, b) =>
+    b ? Math.round(a / b * 100) : 0;
 
-    const raw =
-      d.results || d.sonuçlar || d.data || [];
+  const overallRate = percentage(
+    successful.length,
+    settled.length
+  );
 
-    currentFixtures = raw.slice(0, MAX_MATCHES);
+  const profileRate = percentage(
+    profileSuccess.length,
+    profileRecords.length
+  );
 
-    if (!currentFixtures.length) {
-      $("message").textContent = "Maç bulunamadı.";
-      return;
-    }
-
-    const matches = currentFixtures.map(normalizeFixture);
-
-    showFixtures(matches);
-
-    const usable = matches.filter(
-      m => m.homeId && m.awayId
-    );
-
-    if (!usable.length) {
-      $("message").textContent =
-        "Maçlar geldi ancak takım ID bilgileri bulunamadı.";
-      return;
-    }
-
-    $("message").textContent =
-      `${usable.length} maç otomatik analiz ediliyor...`;
-
-    const results = await analyzeAll(usable);
-
-    renderRankings(results);
-
-    // Analiz sonuçlarını maç listesinde de göster
-    const resultMap = new Map(
-      results.map(m => [
-        `${m.homeId}_${m.awayId}`,
-        m
-      ])
-    );
-
-    const ordered = matches.map(m =>
-      resultMap.get(`${m.homeId}_${m.awayId}`) || m
-    );
-
-    showFixtures(ordered, ordered);
-
-    $("message").textContent =
-      `${results.length} maç incelendi. ` +
-      `${results.filter(m => m.valid && m.score >= MIN_SCORE).length} maç 65+ puan aldı.`;
-
-  } catch (e) {
-    $("message").textContent = "Hata: " + e.message;
-  }
-});
-
-// Manuel maç ekleme
-$("manual").addEventListener("submit", e => {
-  e.preventDefault();
-
-  manual.unshift({
-    home: $("home").value,
-    away: $("away").value,
-    o1: $("odds1").value,
-    o2: $("odds2").value,
-    score: Number($("score").value),
-    note: $("note").value
-  });
-
-  renderManual();
-
-  e.target.reset();
-  $("score").value = 0;
-});
-
-// Manuel maçları göster
-function renderManual() {
-  $("manual-list").innerHTML = "";
-
-  manual.forEach(m => {
-    const el = document.createElement("div");
-    el.className = "fixture";
-
-    el.innerHTML = `
-      <strong>${safe(m.home)} – ${safe(m.away)}</strong>
-      <small>
-        1Y KG: ${safe(m.o1 || "—")} ·
-        2Y KG: ${safe(m.o2 || "—")} ·
-        Puan: ${m.score}/100
-      </small>
-      <p>${safe(m.note)}</p>
-    `;
-
-    $("manual-list").appendChild(el);
-  });
+  container.innerHTML = `
+    <div class="scoreline">
+      <span>Toplam kayıt</span>
+      <strong>${testRecords.length}</strong>
+    </div>
+    <div class="scoreline">
+      <span>Sonuçlandırılmış maç</span>
+      <strong>${settled.length}</strong>
+    </div>
+    <div class="scoreline">
+      <span>Bekleyen maç</span>
+      <strong>${pending.length}</strong>
+    </div>
+    <div class="scoreline">
+      <span>Başarılı maç</span>
+      <strong>${successful.length}</strong>
+    </div>
+    <div class="scoreline">
+      <span>Başarısız maç</span>
+      <strong>${failed.length}</strong>
+    </div>
+    <div class="scoreline">
+      <span>Genel başarı oranı</span>
+      <strong>%${overallRate}</strong>
+    </div>
+    <hr>
+    <h3>Belirlediğimiz oran profili</h3>
+    <div class="scoreline">
+      <span>Profil eşleşen sonuçlanmış maç</span>
+      <strong>${profileRecords.length}</strong>
+    </div>
+    <div class="scoreline">
+      <span>Profilde başarılı maç</span>
+      <strong>${profileSuccess.length}</strong>
+    </div>
+    <div class="scoreline">
+      <span>Profil başarı oranı</span>
+      <strong>%${profileRate}</strong>
+    </div>
+    <p class="small">
+      Başarı oranları yalnızca sonuçlandırılmış maçlardan hesaplanır.
+      Oran profili beş oranın tamamının belirlenen aralıkta olmasını gerektirir.
+    </p>
+  `;
 }
 
-// Başlangıç
-createRankingArea();
-status();
-
-if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/sw.js").catch(() => {});
-}
+// Sayfa açıldığında geçmiş testleri getir
+loadTestRecords().catch(error => {
+  $("test-message").textContent =
+    "Test kayıtları yüklenemedi: " + error.message;
+});
